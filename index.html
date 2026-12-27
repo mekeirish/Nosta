@@ -159,10 +159,36 @@ button { border: 0; cursor: pointer; }
 #liste select.champ { min-height: 44px; padding: 6px 10px; font-size: 15px; color: var(--doux); }
 #liste select.perso { color: var(--accent); }
 #liste .film { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; color: var(--accent); }
-#liste .film button { min-height: 44px; padding: 0 12px; border-radius: 12px; background: var(--champ); color: var(--texte); font-size: 14px; }
-#liste .film button.coupe { color: var(--doux); }
+#liste .volume { display: flex; align-items: center; gap: 10px; }
+#liste .volume button { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: var(--champ); }
+#liste .volume input { flex: 1; height: 44px; margin: 0; accent-color: var(--accent); }
+#liste .volume span { flex: none; width: 46px; text-align: right; font-size: 14px; color: var(--doux); }
+#liste .volume.coupe button { color: #ff9d85; }
+#liste .volume.coupe input { opacity: .35; }
 #duree { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); }
-.bas { padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--trait); }
+.bas { display: flex; gap: 10px; padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--trait); }
+#btnExporter, #btnExporter svg { flex: none; }
+#exportation {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: calc(20px + env(safe-area-inset-top)) 24px calc(28px + env(safe-area-inset-bottom));
+  background: var(--fond);
+  text-align: center;
+}
+#exportation h1 { margin: 0; font-size: 22px; }
+#exportation p { margin: 0; max-width: 420px; font-size: 15px; color: var(--doux); }
+#exportation progress { width: 100%; max-width: 420px; height: 10px; border: 0; border-radius: 5px; overflow: hidden; background: var(--champ); accent-color: var(--accent); }
+#exportation progress::-webkit-progress-bar { background: var(--champ); }
+#exportation progress::-webkit-progress-value { background: var(--accent); }
+#ecranExport { flex: 0 1 auto; min-height: 0; display: flex; justify-content: center; }
+#ecranExport canvas, #ecranExport video { height: 52dvh; aspect-ratio: 9 / 16; border-radius: 14px; background: #000; }
+#boutonsExport { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 420px; }
 #message {
   position: fixed;
   z-index: 9;
@@ -266,10 +292,26 @@ button { border: 0; cursor: pointer; }
     <p class="aide">Sauvegarder crée un fichier avec les photos, les vidéos, les titres, les durées et le lien du son. Ouvrir remplace le projet en cours.</p>
   </div>
   <div class="bas">
+<button id="btnExporter" class="btn" aria-label="Exporter la vidéo en MP4">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+      MP4
+    </button>
     <button id="btnLancer2" class="btn plein">Lancer la présentation</button>
   </div>
 </section>
 <div id="message" role="status" hidden><span></span><button hidden>Annuler</button></div>
+<section id="exportation" aria-label="Export de la vidéo" hidden>
+  <h1 id="titreExport"></h1>
+  <div id="ecranExport"></div>
+  <progress id="barreExport" max="1" value="0"></progress>
+  <p id="texteExport" role="status"></p>
+  <div id="boutonsExport">
+    <button id="btnPartager" class="btn plein">Partager</button>
+    <button id="btnEnregistrer" class="btn">Enregistrer sur le téléphone</button>
+    <button id="btnSansMusique" class="btn plein">Exporter sans la musique</button>
+    <button id="btnFermerExport" class="btn"></button>
+  </div>
+</section>
 
 <!-- Images de la silhouette. Ne pas modifier, ne pas envoyer à l'IA. -->
 <script type="text/plain" id="donneesGeste" data-lignes="62">
@@ -343,7 +385,7 @@ const attendre = ms => new Promise(r => setTimeout(r, ms));
 
 // photos : [{ id, titre, lueur, blob, url }]
 //   photo : + duree (secondes, ou absente = durée par défaut)
-//   vidéo : + video: true, dureeVideo, vignette, muette
+//   vidéo : + video: true, dureeVideo, vignette, muette, volume (0 à 1, absent = 1)
 let photos = [];
 let son = '';
 let duree = 4;
@@ -558,7 +600,7 @@ function afficher() {
     titre.value = p.titre;
     titre.oninput = () => { p.titre = titre.value; enregistrer(); };
     if (p.video) {
-      li.querySelector('.sonVideo').onclick = () => { p.muette = !p.muette; afficher(); enregistrer(); };
+      reglerVolume(li, p);
     } else {
       const choix = li.querySelector('select');
       choix.value = p.duree || '';
@@ -588,8 +630,44 @@ function ligneDuree(p) {
 }
 
 function ligneVideo(p) {
-  return `<div class="film"><span>Vidéo, ${ecrireDuree(p.dureeVideo)}</span>
-          <button class="sonVideo${p.muette ? ' coupe' : ''}">${p.muette ? 'Son coupé' : 'Avec son'}</button></div>`;
+  return `<div class="film">Vidéo, ${ecrireDuree(p.dureeVideo)}</div>
+        <div class="volume">
+          <button></button>
+          <input type="range" min="0" max="100" step="5" aria-label="Volume de la vidéo">
+          <span></span>
+        </div>`;
+}
+// Volume réel d'une vidéo, de 0 à 1
+const volumeDe = p => p.muette ? 0 : p.volume ?? 1;
+// Plus la vidéo est forte, plus la musique se fait discrète derrière elle
+const musiqueSous = p => 1 - .85 * volumeDe(p);
+// Haut-parleur (couper / remettre) et curseur de volume d'une vidéo
+function reglerVolume(li, p) {
+  const ligne = li.querySelector('.volume');
+  const bouton = ligne.querySelector('button');
+  const curseur = ligne.querySelector('input');
+  const montrerVolume = () => {
+    ligne.classList.toggle('coupe', !volumeDe(p));
+    bouton.innerHTML = icone(volumeDe(p)
+      ? 'M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13'
+      : 'M11 5 6 9H3v6h3l5 4zM16 9.5l5 5M21 9.5l-5 5');
+    bouton.setAttribute('aria-label', volumeDe(p) ? 'Couper le son de la vidéo' : 'Remettre le son de la vidéo');
+    curseur.value = Math.round((p.volume ?? 1) * 100);
+    ligne.querySelector('span').textContent = volumeDe(p) ? `${curseur.value} %` : 'Muet';
+  };
+  bouton.onclick = () => {
+    p.muette = !!volumeDe(p);
+    if (!p.muette && !p.volume) p.volume = 1;
+    montrerVolume();
+    enregistrer();
+  };
+  curseur.oninput = () => {
+    p.volume = curseur.value / 100;
+    p.muette = !p.volume;
+    montrerVolume();
+  };
+  curseur.onchange = () => enregistrer();
+  montrerVolume();
 }
 
 function deplacer(de, vers) {
@@ -1026,7 +1104,8 @@ async function preparerVue(p) {
   const v = document.createElement('video');
   v.playsInline = true;
   v.preload = 'auto';
-  v.muted = !!p.muette;
+  v.muted = !volumeDe(p);
+  v.volume = volumeDe(p);
   v.src = p.url;
   v.load();
   await Promise.race([
@@ -1065,7 +1144,7 @@ function lireVideo(v, p) {
     if (v.readyState < 2) return;
     // la musique se fait discrète si la vidéo a vraiment du son
     const sonore = !v.muted && (v.webkitAudioDecodedByteCount > 0 || v.mozHasAudio || (v.audioTracks && v.audioTracks.length > 0));
-    if (sonore && niveau === 1) glisserSon(.15, 500);
+    if (sonore && niveau === 1) glisserSon(musiqueSous(p), 500);
     // et la lumière du salon suit l'image
     eclairer(couleurLueur(v), 1);
   }, 300);
@@ -1170,7 +1249,8 @@ async function lireProjet(fichier) {
     const p = { id: nouvelId(), titre: String(x.titre || ''), lueur: /^rgb\([\d,]+\)$/.test(x.lueur) ? x.lueur : LUEUR_SALON };
     if (x.video) {
       if (!(x.dureeVideo > 0) || !/^data:image\/jpeg;base64,[\w+/=]+$/.test(x.vignette)) throw new Error('vidéo');
-      Object.assign(p, { video: true, dureeVideo: x.dureeVideo, vignette: x.vignette, muette: !!x.muette });
+      const volumeLu = x.volume >= 0 && x.volume <= 1 ? x.volume : 1;
+      Object.assign(p, { video: true, dureeVideo: x.dureeVideo, vignette: x.vignette, muette: !!x.muette, volume: volumeLu });
     } else {
       p.duree = CHOIX_DUREES.includes(x.duree) ? x.duree : null;
     }
@@ -1211,6 +1291,497 @@ async function ouvrirProjet(fichier) {
     message('Ce fichier n’est pas un projet du Fauteuil, ou il est incomplet.');
   }
 }
+// ---------- Export MP4 ----------
+// La vidéo est calculée image par image (rien n'est filmé à l'écran) : ni bouton, ni signature, ni saccade.
+const MP4 = {
+  images: 30,             // images par seconde
+  debit: 12e6,            // qualité visée, en bits par seconde
+  poidsMax: 1.8e9,        // en bits (environ 220 Mo) : au-delà, le débit baisse un peu
+  son: 48000,
+  formats: [[1080, 1920], [720, 1280]],
+  outil: 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.7/dist/bundles/mediabunny.min.mjs',
+  outilAac: 'https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@1.66.7/dist/bundles/mediabunny-aac-encoder.min.mjs'
+};
+let exportEnCours = null; // { annule }
+async function chargerOutilMp4() {
+  let outil;
+  try {
+    outil = await import(MP4.outil);
+    if (!await outil.canEncodeAudio('aac')) {
+      // téléphone sans encodeur AAC : on ajoute celui de l'outil
+      const code = await (await fetch(MP4.outilAac)).text();
+      const adresse = URL.createObjectURL(new Blob([code.replace(/from\s*"mediabunny"/g, `from "${MP4.outil}"`)], { type: 'text/javascript' }));
+      (await import(adresse)).registerAacEncoder();
+      URL.revokeObjectURL(adresse);
+    }
+  } catch (e) {
+    throw new Error('L’outil d’export n’a pas pu être chargé. Vérifie ta connexion, et ouvre l’appli à sa vraie adresse (pas dans un aperçu).');
+  }
+  return outil;
+}
+// Le même déroulé que la présentation, écrit à l'avance en secondes
+function planifier(suite) {
+  const relever = (GESTE.repos - GESTE.clicFin) / GESTE.retour;
+  const zapper = (GESTE.zap - GESTE.repos) / GESTE.zapper;
+  const gestes = [{ t: .9, vers: GESTE.repos, allure: GESTE.aller }];
+  const scenes = [];
+  let debut = .9 + GESTE.clic / GESTE.aller;
+  let libre = .9 + GESTE.repos / GESTE.aller;   // moment où le bras est reposé
+  const clics = [debut];
+  let depart = 0;
+  suite.forEach((p, i) => {
+    const derniere = i === suite.length - 1;
+    const elan = derniere ? relever : zapper;
+    depart = Math.max(libre, debut + dureeDe(p) - elan);
+    const fin = depart + elan;
+    gestes.push({ t: depart, vers: derniere ? 0 : GESTE.zap, allure: derniere ? GESTE.retour : GESTE.zapper });
+    if (!derniere) gestes.push({ t: fin + .12, vers: GESTE.repos, allure: GESTE.zapper });
+    scenes.push({ p, i, debut, fin, finTitre: derniere ? fin : depart });
+    clics.push(fin);
+    libre = fin + .12 + zapper;
+    debut = fin;
+  });
+  const noir = depart + GESTE.repos / GESTE.retour + .9;
+  return { gestes, scenes, clics, allumage: clics[0], extinction: debut, noir, total: noir + 1.5 };
+}
+function positionA(plan, t) {
+  let ici = 0;
+  plan.gestes.forEach((g, i) => {
+    if (t <= g.t) return;
+    const suivant = plan.gestes[i + 1];
+    const pas = (Math.min(t, suivant ? suivant.t : t) - g.t) * g.allure;
+    ici = ici < g.vers ? Math.min(g.vers, ici + pas) : Math.max(g.vers, ici - pas);
+  });
+  return ici;
+}
+// Le clic de la télécommande, posé à un instant précis de la bande son
+function poserClic(ctx, instant) {
+  for (const [retard, force, hauteur] of [[0, .22, 2600], [.075, .12, 3400]]) {
+    const bruit = ctx.createBuffer(1, ctx.sampleRate * .02, ctx.sampleRate);
+    const d = bruit.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / d.length * 9);
+    const source = ctx.createBufferSource();
+    const filtre = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    source.buffer = bruit;
+    filtre.type = 'bandpass';
+    filtre.frequency.value = hauteur;
+    gain.gain.value = force;
+    source.connect(filtre).connect(gain).connect(ctx.destination);
+    source.start(instant + retard);
+  }
+}
+async function chargerMusique(ctx) {
+  const refus = texte => Object.assign(new Error(texte), { musique: true });
+  const lien = lireLien(son);
+  if (lien.erreur) throw refus(lien.erreur);
+  if (lien.yt) throw refus('YouTube ne permet pas de mettre son audio dans un fichier. Prends un lien direct (.mp3), ou exporte sans la musique et ajoute-la dans TikTok.');
+  let octets;
+  try {
+    const r = await fetch(lien.url);
+    if (!r.ok) throw refus(r.status === 404 ? 'La musique est introuvable à cette adresse.' : `Le site de la musique refuse de la donner (erreur ${r.status}).`);
+    octets = await r.arrayBuffer();
+  } catch (e) {
+    if (e.musique) throw e;
+    throw refus('La musique n’a pas pu être copiée : pas de connexion, ou site qui l’interdit. Mets le fichier sur ton GitHub et colle ce lien-là.');
+  }
+  return ctx.decodeAudioData(octets).catch(() => { throw refus('Le format de la musique n’est pas lisible ici. Essaie en .mp3.'); });
+}
+// Tout le son d'une vidéo en un seul morceau, ou null si elle est muette
+async function lireSonVideo(outil, p, ctx) {
+  const entree = new outil.Input({ source: new outil.BlobSource(p.blob), formats: outil.ALL_FORMATS });
+  try {
+    const piste = await entree.getPrimaryAudioTrack();
+    if (!piste || !await piste.canDecode()) return null;
+    const morceaux = [];
+    for await (const m of new outil.AudioBufferSink(piste).buffers()) morceaux.push(m);
+    if (!morceaux.length) return null;
+    const { sampleRate, numberOfChannels } = morceaux[0].buffer;
+    const longueur = Math.ceil(Math.max(...morceaux.map(m => m.timestamp + m.duration)) * sampleRate) + 1;
+    const tout = ctx.createBuffer(Math.min(2, numberOfChannels), longueur, sampleRate);
+    for (const { buffer, timestamp } of morceaux) {
+      const place = Math.round(timestamp * sampleRate);
+      for (let voie = 0; voie < tout.numberOfChannels; voie++) {
+        const donnees = buffer.getChannelData(voie);
+        tout.copyToChannel(place < 0 ? donnees.subarray(-place) : donnees, voie, Math.max(0, place));
+      }
+    }
+    return tout;
+  } finally {
+    entree.dispose();
+  }
+}
+// Musique + son des vidéos + clics, avec les mêmes volumes que dans la présentation
+async function mixerSon(outil, plan, avecMusique) {
+  const ctx = new OfflineAudioContext(2, Math.ceil(plan.total * MP4.son), MP4.son);
+  const musique = avecMusique && son.trim() ? await chargerMusique(ctx) : null;
+  plan.clics.forEach(t => poserClic(ctx, t));
+
+  const volumeMusique = ctx.createGain();
+  volumeMusique.connect(ctx.destination);
+  let niveauMusique = 1;
+  const passerA = (vers, t, ms) => {
+    volumeMusique.gain.setValueAtTime(niveauMusique, t);
+    volumeMusique.gain.linearRampToValueAtTime(vers, t + ms);
+    niveauMusique = vers;
+  };
+
+  for (const { p, debut, fin } of plan.scenes) {
+    const sonVideo = p.video && volumeDe(p) ? await lireSonVideo(outil, p, ctx).catch(() => null) : null;
+    passerA(sonVideo ? musiqueSous(p) : 1, debut, .5);
+    if (!sonVideo) continue;
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = sonVideo;
+    gain.gain.setValueAtTime(volumeDe(p), debut);
+    gain.gain.setValueAtTime(volumeDe(p), fin - .08);
+    gain.gain.linearRampToValueAtTime(0, fin);
+    source.connect(gain).connect(ctx.destination);
+    source.start(debut);
+    source.stop(fin);
+  }
+
+  if (musique) {
+    const source = ctx.createBufferSource();
+    source.buffer = musique;
+    source.loop = true;
+    source.connect(volumeMusique);
+    source.start(plan.allumage);
+    passerA(0, plan.extinction, .7);
+    source.stop(plan.extinction + .7);
+  }
+  return ctx.startRendering();
+}
+// Donne, image après image, ce qu'il faut dessiner pour une photo ou une vidéo
+async function ouvrirVue(outil, scene, L, H) {
+  const { p, debut, fin } = scene;
+  if (!p.video) {
+    const img = await preparerVue(p);
+    return { suivante: async () => img, fermer() {} };
+  }
+
+  const nombre = Math.ceil((fin - debut) * MP4.images) + 1;
+  const entree = new outil.Input({ source: new outil.BlobSource(p.blob), formats: outil.ALL_FORMATS });
+  const piste = await entree.getPrimaryVideoTrack().catch(() => null);
+  if (piste && await piste.canDecode()) {
+    const premier = await piste.getFirstTimestamp();
+    const instants = Array.from({ length: nombre }, (_, i) => Math.max(premier, i / MP4.images));
+    const lecture = new outil.CanvasSink(piste, { width: L, height: H, fit: 'cover', poolSize: 3 }).canvasesAtTimestamps(instants);
+    let derniere = null;
+    return {
+      async suivante() {
+        const { value } = await lecture.next();
+        if (value) derniere = value.canvas;
+        return derniere;
+      },
+      fermer() { lecture.return(); entree.dispose(); }
+    };
+  }
+
+  // Format que l'outil ne décode pas : on avance le lecteur du téléphone image par image
+  entree.dispose();
+  const v = await preparerVue({ ...p, muette: true });
+  let numero = 0;
+  return {
+    async suivante() {
+      const pret = new Promise(ok => { v.onseeked = ok; });
+      v.currentTime = Math.min(p.dureeVideo - .05, numero++ / MP4.images);
+      await Promise.race([pret, attendre(2000)]);
+      return v;
+    },
+    fermer() { v.removeAttribute('src'); v.load(); }
+  };
+}
+// Le salon, télé éteinte ; un grain invisible évite les bandes dans le dégradé
+function fondSalon(L, H) {
+  const fond = document.createElement('canvas');
+  fond.width = L;
+  fond.height = H;
+  const c = fond.getContext('2d');
+  c.save();
+  c.translate(L * .62, H * .4);
+  c.scale(L * 1.2, H * .75);
+  const degrade = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+  degrade.addColorStop(0, '#66738a');
+  degrade.addColorStop(.5, '#3d4656');
+  degrade.addColorStop(1, '#1c212a');
+  c.fillStyle = degrade;
+  c.fillRect(-2, -2, 4, 4);
+  c.restore();
+  const image = c.getImageData(0, 0, L, H);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const grain = Math.random() * 3 - 1.5;
+    for (let k = 0; k < 3; k++) image.data[i + k] += grain;
+  }
+  c.putImageData(image, 0, 0);
+  return fond;
+}
+// Allumage et extinction de la télé : ouverture de l'image (en %) et éclat
+function etatTele(plan, t) {
+  const etapes = t < plan.extinction
+    ? [[0, 49.8, 30, 5], [.3, 49.6, 0, 4], [.7, 0, 0, 1.6], [1, 0, 0, 1]]
+    : [[0, 0, 0, 1], [.6, 49.6, 0, 4], [1, 49.9, 50, 5]];
+  const brut = t < plan.extinction ? (t - plan.allumage) / .52 : (t - plan.extinction) / .36;
+  if (brut < 0 || (t >= plan.extinction && brut >= 1)) return null;
+  const x = Math.min(1, brut);
+  const avance = t < plan.extinction ? 1 - (1 - x) ** 2 : x ** 2;
+  const i = Math.max(1, etapes.findIndex(e => e[0] >= avance));
+  const [a, b] = [etapes[i - 1], etapes[i]];
+  const part = (avance - a[0]) / (b[0] - a[0]);
+  const [, haut, cote, eclat] = a.map((v, k) => v + (b[k] - v) * part);
+  return { haut: haut / 100, cote: cote / 100, eclat };
+}
+// Une photo ou une vidéo, en plein écran, avec le même mouvement lent que dans l'appli
+function peindreVue(c, vue, { p, i, debut }, t, L, H) {
+  if (!vue) return;
+  const l = vue.videoWidth || vue.naturalWidth || vue.width;
+  const h = vue.videoHeight || vue.naturalHeight || vue.height;
+  let zoom = 1;
+  if (!p.video) {
+    const x = Math.min(1, (t - debut) / (dureeDe(p) + (FONDU + 2700) / 1000));
+    zoom = i % 2 ? 1.09 - .08 * x : 1.01 + .08 * x;
+  }
+  const e = Math.max(L / l, H / h) * zoom;
+  c.drawImage(vue, (L - l * e) / 2, (H - h * e) / 2, l * e, h * e);
+}
+// La silhouette et son fauteuil, éclairés par l'image du moment
+function peindreHomme(calque, etat, ici) {
+  const c = calque.getContext('2d');
+  const { width: l, height: h } = calque;
+  const image = images.reduce((a, b) => Math.abs(b.n - ici) < Math.abs(a.n - ici) ? b : a);
+  c.globalCompositeOperation = 'source-over';
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(image.vue, 0, 0, l, h);
+  if (nettes[ici] && etat.nettete) {
+    c.globalAlpha = etat.nettete;
+    c.drawImage(nettes[ici], 0, 0, l, h);
+    c.globalAlpha = 1;
+  }
+  c.globalCompositeOperation = 'multiply';
+  c.fillStyle = `rgb(${etat.couleur.map(v => Math.round(v * etat.force)).join(',')})`;
+  c.fillRect(0, 0, l, h);
+  c.globalCompositeOperation = 'destination-in';
+  c.fill(image.contour, 'evenodd');
+}
+function peindreTitre(c, { p, debut, finTitre }, t, L, H) {
+  const texte = p.titre.trim();
+  const visible = Math.min(1, (t - debut - FONDU / 2000) / .6, 1 - (t - finTitre) / .6);
+  if (!texte || visible <= 0) return;
+  const taille = L * .032;
+  const largeur = L * .34;
+  c.save();
+  c.font = `${taille}px system-ui, -apple-system, Roboto, "Segoe UI", sans-serif`;
+  if ('letterSpacing' in c) c.letterSpacing = `${taille * .02}px`;
+  const lignes = [''];
+  for (const mot of texte.split(/\s+/)) {
+    const essai = lignes[lignes.length - 1] ? `${lignes[lignes.length - 1]} ${mot}` : mot;
+    if (c.measureText(essai).width <= largeur) { lignes[lignes.length - 1] = essai; continue; }
+    if (lignes[lignes.length - 1]) lignes.push('');
+    for (const lettre of mot) {   // un mot plus long que la ligne est coupé
+      if (c.measureText(lignes[lignes.length - 1] + lettre).width > largeur) lignes.push('');
+      lignes[lignes.length - 1] += lettre;
+    }
+  }
+  c.globalAlpha = .9 * visible;
+  c.fillStyle = '#e9e2d8';
+  c.textBaseline = 'middle';
+  lignes.forEach((ligne, i) => c.fillText(ligne, L * .16, H - L * .095 - (lignes.length - i - .5) * taille * 1.35));
+  c.restore();
+}
+// Prépare tout, puis renvoie peindre(t) : l'image complète de la vidéo à l'instant t
+function creerPeintre(outil, plan, ecran) {
+  const { width: L, height: H } = ecran;
+  const c = ecran.getContext('2d', { alpha: false });
+  const fond = fondSalon(L, H);
+  const calque = document.createElement('canvas');
+  calque.width = 1080;
+  calque.height = 1248;
+  const salon = LUEUR_SALON.match(/\d+/g).map(Number);
+  const etat = { couleur: salon, force: FORCE_SALON, nettete: 1 };
+  let actuelle = null;    // { scene, source, image, lueur }
+  let ancienne = null;
+  let numero = 0;
+
+  const peindre = async t => {
+    const scene = plan.scenes.find(s => t >= s.debut && t < s.fin);
+    if (scene && (!actuelle || actuelle.scene !== scene)) {
+      if (ancienne) ancienne.source.fermer();
+      ancienne = actuelle;
+      actuelle = { scene, source: await ouvrirVue(outil, scene, L, H), image: null, lueur: scene.p.lueur };
+    }
+    if (scene) {
+      actuelle.image = await actuelle.source.suivante();
+      if (scene.p.video && actuelle.image && numero % 9 === 0) actuelle.lueur = couleurLueur(actuelle.image);
+    }
+
+    c.globalAlpha = 1;
+    c.drawImage(fond, 0, 0);
+    const tele = etatTele(plan, t);
+    if (tele && actuelle) {
+      c.save();
+      c.beginPath();
+      c.rect(L * tele.cote, H * tele.haut, L * (1 - 2 * tele.cote), Math.max(3, H * (1 - 2 * tele.haut)));
+      c.clip();
+      const x = Math.min(1, (t - actuelle.scene.debut) / (FONDU / 1000));
+      if (ancienne && x < 1) {
+        peindreVue(c, ancienne.image, ancienne.scene, t, L, H);
+        c.globalAlpha = x * x * (3 - 2 * x);
+      }
+      peindreVue(c, actuelle.image, actuelle.scene, t, L, H);
+      c.globalAlpha = 1 - 1 / tele.eclat;
+      c.fillStyle = '#fff';
+      c.fillRect(0, 0, L, H);
+      c.restore();
+    }
+
+    const dt = 1 / MP4.images;
+    const ici = positionA(plan, t);
+    const but = scene ? actuelle.lueur.match(/\d+/g).map(Number) : salon;
+    etat.force += ((scene ? 1 : FORCE_SALON) - etat.force) * (1 - Math.exp(-dt * 14));
+    etat.couleur = etat.couleur.map((v, k) => v + (but[k] - v) * (1 - Math.exp(-dt * 5)));
+    etat.nettete = nettes[ici] ? Math.min(1, etat.nettete + dt * 4) : 0;
+    peindreHomme(calque, etat, ici);
+    const souffle = 1 + .002 * (1 - Math.cos(t / 4.2 * Math.PI));
+    const l = L * .76;
+    const h = l * 1248 / 1080 * souffle;
+    c.drawImage(calque, 0, H - h, l, h);
+
+    if (actuelle) peindreTitre(c, actuelle.scene, t, L, H);
+    if (t > plan.noir) {
+      c.globalAlpha = Math.min(1, (t - plan.noir) / 1.2) ** 2;
+      c.fillStyle = '#000';
+      c.fillRect(0, 0, L, H);
+      c.globalAlpha = 1;
+    }
+    numero++;
+  };
+  const fermer = () => [ancienne, actuelle].forEach(v => v && v.source.fermer());
+  return { peindre, fermer };
+}
+// Assemble images et son dans un vrai MP4 (H.264 + AAC), lisible partout
+async function fabriquerMp4(moi, avecMusique, avancer) {
+  if (!window.VideoEncoder) throw new Error('Ce navigateur ne sait pas créer de MP4. Ouvre l’appli dans Chrome à jour.');
+  const outil = await chargerOutilMp4();
+  if (!await gestePret) throw new Error('La silhouette est incomplète : le code n’a pas été copié en entier.');
+
+  const plan = planifier(photos.slice());
+  const bitrate = Math.round(Math.min(MP4.debit, MP4.poidsMax / plan.total));
+  let format = null;
+  for (const [width, height] of MP4.formats) {
+    if (!format && await outil.canEncodeVideo('avc', { width, height, bitrate })) format = { width, height };
+  }
+  if (!format) throw new Error('Ce téléphone ne sait pas créer de vidéo H.264.');
+
+  avancer(0, 'Préparation du son…');
+  const bande = await mixerSon(outil, plan, avecMusique);
+  if (moi.annule) return null;
+
+  const ecran = Object.assign(document.createElement('canvas'), format);
+  $('ecranExport').replaceChildren(ecran);
+  const sortie = new outil.Output({ format: new outil.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new outil.BufferTarget() });
+  const pisteImage = new outil.CanvasSource(ecran, { codec: 'avc', bitrate, keyFrameInterval: 2 });
+  const pisteSon = new outil.AudioBufferSource({ codec: 'aac', bitrate: 192000 });
+  sortie.addVideoTrack(pisteImage, { frameRate: MP4.images });
+  sortie.addAudioTrack(pisteSon);
+  await sortie.start();
+
+  const peintre = creerPeintre(outil, plan, ecran);
+  const nombre = Math.floor(plan.total * MP4.images);
+  const depart = performance.now();
+  try {
+    for (let i = 0; i < nombre; i++) {
+      if (moi.annule) { await sortie.cancel(); return null; }
+      if (i % MP4.images === 0) await pisteSon.add(extraireSon(bande, i / MP4.images, nombre / MP4.images));
+      await peintre.peindre(i / MP4.images);
+      await pisteImage.add(i / MP4.images, 1 / MP4.images);
+      if (i % 6 === 0) {
+        const reste = (performance.now() - depart) / (i + 1) * (nombre - i) / 1000;
+        avancer(i / nombre, i < 30 ? 'Création des images…' : `Encore ${ecrireDuree(Math.ceil(reste))} environ. Garde l’appli ouverte.`);
+        await attendre(0);   // laisse l'écran se mettre à jour
+      }
+    }
+    avancer(1, 'Finition du fichier…');
+    await sortie.finalize();
+  } finally {
+    peintre.fermer();
+  }
+  return new Blob([sortie.target.buffer], { type: 'video/mp4' });
+}
+// Une seconde de la bande son
+function extraireSon(bande, debut, fin) {
+  const de = Math.round(debut * bande.sampleRate);
+  const a = Math.min(bande.length, Math.round(Math.min(debut + 1, fin) * bande.sampleRate));
+  const morceau = new AudioBuffer({ numberOfChannels: 2, length: a - de, sampleRate: bande.sampleRate });
+  for (let voie = 0; voie < 2; voie++) morceau.copyToChannel(bande.getChannelData(voie).subarray(de, a), voie);
+  return morceau;
+}
+// Les trois visages de la page d'export : en cours, terminé, erreur
+function etapeExport(titre, texte, { barre = false, fini = false, sansMusique = false } = {}) {
+  $('titreExport').textContent = titre;
+  $('texteExport').textContent = texte;
+  $('barreExport').hidden = !barre;
+  $('btnEnregistrer').hidden = !fini;
+  $('btnPartager').hidden = !fini || !fini.partage;
+  $('btnSansMusique').hidden = !sansMusique;
+  $('btnFermerExport').textContent = barre ? 'Annuler' : 'Fermer';
+}
+async function exporter(avecMusique = true) {
+  if (exportEnCours || enLecture) return;
+  if (!photos.length) return message('Ajoute d’abord des photos ou des vidéos.');
+  finirTest();
+  const moi = exportEnCours = { annule: false };
+  let ecranAllume = null;
+  $('message').hidden = true;
+  $('exportation').hidden = false;
+  $('ecranExport').replaceChildren();
+  $('barreExport').value = 0;
+  etapeExport('Création de la vidéo', 'Chargement…', { barre: true });
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').then(v => { if (exportEnCours === moi) ecranAllume = v; else v.release(); }).catch(() => {});
+  try {
+    const blob = await fabriquerMp4(moi, avecMusique, (part, texte) => {
+      if (moi.annule) return;
+      $('barreExport').value = part;
+      $('texteExport').textContent = texte;
+    });
+    if (blob && !moi.annule) montrerExport(blob);
+  } catch (e) {
+    if (!moi.annule) {
+      $('ecranExport').replaceChildren();
+      etapeExport('Export impossible', e.message, { sansMusique: !!e.musique });
+    }
+  } finally {
+    if (ecranAllume) ecranAllume.release().catch(() => {});
+    if (exportEnCours === moi) exportEnCours = null;
+  }
+}
+function montrerExport(blob) {
+  const d = new Date();
+  const jour = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(v => String(v).padStart(2, '0')).join('-');
+  const fichier = new File([blob], `nosta-${jour}.mp4`, { type: 'video/mp4' });
+  const lecteur = document.createElement('video');
+  lecteur.controls = true;
+  lecteur.playsInline = true;
+  lecteur.src = URL.createObjectURL(fichier);
+  $('ecranExport').replaceChildren(lecteur);
+
+  const partage = !!(navigator.canShare && navigator.canShare({ files: [fichier] }));
+  etapeExport('Vidéo prête', `${fichier.name}, ${(blob.size / 1e6).toFixed(1).replace('.', ',')} Mo`, { fini: { partage } });
+  $('btnPartager').onclick = () => navigator.share({ files: [fichier] }).catch(() => {});
+  $('btnEnregistrer').onclick = () => {
+    const lien = document.createElement('a');
+    lien.href = lecteur.src;
+    lien.download = fichier.name;
+    lien.click();
+  };
+}
+function fermerExport() {
+  if (exportEnCours) exportEnCours.annule = true;
+  exportEnCours = null;
+  const lecteur = $('ecranExport').querySelector('video');
+  if (lecteur) URL.revokeObjectURL(lecteur.src);
+  $('ecranExport').replaceChildren();
+  $('exportation').hidden = true;
+}
 
 function ouvrirPanneau() { $('panneau').hidden = false; }
 function fermerPanneau() { finirTest(); $('panneau').hidden = true; }
@@ -1237,6 +1808,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { arr
 charger().then(afficher);
 requestAnimationFrame(dessiner);
 gestePret.then(ok => { if (!ok) message('La silhouette est incomplète : le code n’a pas été copié en entier.'); });
+$('btnExporter').onclick = () => exporter();
+$('btnSansMusique').onclick = () => exporter(false);
+$('btnFermerExport').onclick = fermerExport;
 </script>
 <!-- mastercode:modules:start -->
 <script>
